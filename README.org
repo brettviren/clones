@@ -57,6 +57,57 @@ bare = true
 
 =clones edit= opens this file in =$EDITOR=.
 
+** Generating groups with =[product.NAME]=
+
+When many groups share the same set of accounts and a predictable
+=remote=/=path= pattern, a =[product.NAME]= table generates one group per
+repo via an outer product of =accounts= x =repos=:
+
+#+begin_example
+[product.github]
+remote = "git@github.com:me/{repo}.git"
+path = "{account}:dev/{repo}"
+accounts = ["alice@buildhost", "bob@laptop"]
+repos = ["tools", "clones"]
+#+end_example
+
+This is equivalent to writing out =[tools]= and =[clones]= groups by hand,
+each with a =remote= built from =git@github.com:me/{repo}.git= and one
+=paths= entry per account, built from ={account}:dev/{repo}=. =remote= and
+=path= are plain Python f-strings; =remote= may reference =\{repo\}=, and
+=path= may reference =\{account\}= and =\{repo\}=.
+
+A literal =[NAME]= stanza matching a generated repo name overrides it rather
+than duplicating it: its =remote= (and any other key besides =paths=) wins
+outright, and its =paths= are merged into the generated =paths=, deduplicated
+by the =[user@]host= account part, with the literal entry winning for any
+account it repeats. The merge only overrides or adds accounts — it cannot
+*remove* one the product generated, so a repo needing fewer accounts than the
+rest (or a remote that doesn't fit the pattern at all) is simplest left out
+of =repos= and written as an ordinary, fully literal stanza:
+
+#+begin_example
+[product.gogs]
+remote = "gogs@git.example.com:bv/{repo}.git"
+path = "{account}:{repo}"
+accounts = ["alice@buildhost", "bob@laptop", "carol@desktop"]
+repos = ["dots"]
+
+# password-store lives on a different gogs host and skips carol@desktop
+# (kept fully literal rather than in `repos`, since the merge can't exclude
+# an account the product would otherwise generate)
+[pass]
+remote = "gogs@other.example.com:bv/password-store.git"
+paths = [
+    "alice@buildhost:.password-store",
+    "bob@laptop:.password-store",
+]
+#+end_example
+
+A repo may also be contributed to by more than one =[product.*]= table (e.g.
+to combine two disjoint account lists into one group); later tables win
+conflicts for =remote= and for any account both tables generate a path for.
+
 * Basic use
 
 Each command has help (=-h/--help=). The group operated on is chosen with

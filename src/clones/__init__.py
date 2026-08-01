@@ -43,11 +43,85 @@ import click
 CONFIG_PATH = Path("~/.config/clones/config.toml").expanduser()
 
 
+def _account_key(path):
+    """Return the '[user@]host' part of a path string, or the whole string
+    for a plain local path (no ':')."""
+    return path.split(":", 1)[0]
+
+
+def _apply_products(config):
+    """Expand '[product.NAME]' tables into repo stanzas and merge them with
+    any literal stanza of the same name.
+
+    Each product table (remote, path, accounts, repos) is expanded via an
+    outer product of accounts x repos: 'remote' and 'path' are Python
+    f-strings interpolated with {repo} (and {account} for 'path'). This
+    produces one generated stanza per repo, named after the repo.
+
+    A literal stanza with the same name then overrides the generated one:
+    its 'remote' (and any other non-'paths' key) wins outright; its 'paths'
+    are merged with the generated paths, deduplicated by account, with the
+    literal entry winning for a given account. A repo may be contributed to
+    by zero or more product tables; later tables win conflicts.
+    """
+    products = config.get("product", {})
+    if not products:
+        return {k: v for k, v in config.items() if k != "product"}
+
+    generated = {}  # repo -> {"remote": str|None, "paths": {account: path}}
+    for pname, pcfg in products.items():
+        remote_tmpl = pcfg.get("remote")
+        path_tmpl = pcfg.get("path")
+        accounts = pcfg.get("accounts", [])
+        repos = pcfg.get("repos", [])
+        for repo in repos:
+            entry = generated.setdefault(repo, {"remote": None, "paths": {}})
+            try:
+                if remote_tmpl is not None:
+                    entry["remote"] = remote_tmpl.format(repo=repo)
+                if path_tmpl is not None:
+                    for account in accounts:
+                        path = path_tmpl.format(account=account, repo=repo)
+                        entry["paths"][_account_key(path)] = path
+            except (KeyError, IndexError) as exc:
+                raise click.ClickException(
+                    f"product.{pname}: template references unknown field {exc}"
+                )
+
+    result = {}
+    for repo, entry in generated.items():
+        stanza = {}
+        if entry["remote"] is not None:
+            stanza["remote"] = entry["remote"]
+        stanza["paths"] = list(entry["paths"].values())
+        result[repo] = stanza
+
+    for name, literal in config.items():
+        if name == "product":
+            continue
+        if name not in result:
+            result[name] = literal
+            continue
+        merged = dict(result[name])
+        for key, value in literal.items():
+            if key != "paths":
+                merged[key] = value
+        if "paths" in literal:
+            paths = {_account_key(p): p for p in merged.get("paths", [])}
+            for p in literal["paths"]:
+                paths[_account_key(p)] = p
+            merged["paths"] = list(paths.values())
+        result[name] = merged
+
+    return result
+
+
 def load_config():
     if not CONFIG_PATH.exists():
         return {}
     with CONFIG_PATH.open("rb") as f:
-        return tomllib.load(f)
+        raw = tomllib.load(f)
+    return _apply_products(raw)
 
 
 def _infer_group(config):

@@ -1,0 +1,101 @@
+#+title: clones
+
+Manage git repository clones across local and remote hosts.
+
+This tool tracks named *groups* of paths — each path a local directory or an
+SCP-style =[user@]host:path= remote — that are all clones of the same
+repository (or, for [[https://github.com/richih/vcsh][vcsh]]-style bare/worktree setups, all tracking the same
+config). It lets you run arbitrary commands or =git= subcommands across a
+whole group, check ahead/behind/dirty status, and do a two-phase
+commit-push-pull sync across every member.
+
+This package is written for my use, but others are free to use it according
+to its [[file:LICENSE][GPLv3+]] licensing.
+
+* Install
+
+As an end-user:
+#+begin_example
+uv tool install git+https://github.com/brettviren/clones
+uv tool upgrade clones
+#+end_example
+
+As a developer:
+#+begin_example
+git clone git@github.com:brettviren/clones.git
+cd clones
+uv tool install -e .
+uv tool install -e . --upgrade --force
+clones [...]
+#+end_example
+
+* Configuration
+
+Groups are defined in =~/.config/clones/config.toml=:
+
+#+begin_example
+[work]
+paths = [
+    "~/dev/work",
+    "alice@buildhost:/srv/work",
+]
+remote = "git@github.com:me/work.git"
+
+[dotfiles]
+paths = [
+    "~/.dotfiles",
+    "bob@laptop:.dotfiles",
+]
+bare = true
+#+end_example
+
+- =paths=: local paths or =[user@]host:path= remotes, one per clone of the group.
+- =remote=: (optional) used by =clones sync= to clone a path that is missing.
+- =bare=: (optional) marks a vcsh/bare-worktree group; =clones sync= will skip
+  auto-commit for it (the worktree lives outside the git dir, so
+  =git add -A= would otherwise sweep the whole home directory).
+
+=clones edit= opens this file in =$EDITOR=.
+
+* Basic use
+
+Each command has help (=-h/--help=). The group operated on is chosen with
+=-r/--repo GROUP= (or =$CLONES_REPO=), =-a/--all= for every group, or —
+absent both — it's inferred from the current directory's git worktree root
+matching a configured group name.
+
+#+begin_example
+clones list                 # show configured groups and their paths
+clones status                # ahead/behind/dirty for each clone (git fetch)
+clones run [-p] -- CMD...    # run CMD in each clone (serially, or -p parallel)
+clones git ARGS...           # run `git ARGS...` in each clone
+clones sync                  # two-phase commit+push then pull, across a group
+#+end_example
+
+=clones sync= clones any missing path (if =remote= is set), warns about
+diverged or unreachable clones, then: phase 1 commits and pushes local
+changes in each reachable clone, phase 2 pulls everywhere. Multiple groups
+(=-a=/=--repo all=) sync concurrently.
+
+* Auto-reinstall hooks for this repo
+
+This repo ships git hooks under =.githooks/= (not present in a surface
+extraction until you add your own) intended to reinstall the package
+(=uv tool install -e . --upgrade --force=) automatically after a pull
+touches =pyproject.toml=, =uv.lock= or =src/=. Enabling them sets
+=core.hooksPath=, which is per-clone local config and cannot itself be
+tracked, hence the bootstrap script:
+
+#+begin_example
+$ scripts/install-hooks here   # this clone
+$ scripts/install-hooks all    # every clone in this package's own clones group
+#+end_example
+
+=install-hooks all= must be run from within a clone of this package: it
+fans out via =clones run git config core.hooksPath .githooks=, letting
+=clones= infer the group from the current directory so it only touches
+sibling clones of this package.
+
+=install-hooks= also configures a =filter.orgclean= smudge filter, used to
+work around GitHub's imperfect org-mode rendering of =RESULTS= blocks in
+this README.

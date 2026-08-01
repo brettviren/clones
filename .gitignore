@@ -1,0 +1,10 @@
+.claude
+.beads
+*.egg-info
+*.py[oc]
+__pycache__
+build
+dist
+wheels
+.venv
+*~

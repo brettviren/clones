@@ -108,6 +108,32 @@ A repo may also be contributed to by more than one =[product.*]= table (e.g.
 to combine two disjoint account lists into one group); later tables win
 conflicts for =remote= and for any account both tables generate a path for.
 
+** Naming account lists with =[accounts]=
+
+When several =[product.*]= tables share the same account list, define it
+once in a top-level =[accounts]= table and reference it by name instead of
+repeating it:
+
+#+begin_example
+[accounts]
+default = ["alice@buildhost", "bob@laptop", "carol@desktop"]
+
+[product.github]
+remote = "git@github.com:me/{repo}.git"
+path = "{account}:dev/{repo}"
+accounts = "default"
+repos = ["tools", "clones"]
+
+[product.gogs]
+remote = "gogs@git.example.com:bv/{repo}.git"
+path = "{account}:{repo}"
+accounts = "default"
+repos = ["dots"]
+#+end_example
+
+A product's =accounts= is either a literal list of =[user@]host= strings (as
+before) or a string naming an entry in =[accounts]=.
+
 * Basic use
 
 Each command has help (=-h/--help=). The group operated on is chosen with

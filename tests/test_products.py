@@ -129,6 +129,53 @@ def test_bad_template_field_raises_click_exception():
         _apply_products(config)
 
 
+def test_named_accounts_table_is_resolved():
+    config = {
+        "accounts": {"default": ["a@h1", "b@h2"]},
+        "product": {
+            "github": {
+                "remote": "git@github.com:me/{repo}.git",
+                "path": "{account}:dev/{repo}",
+                "accounts": "default",
+                "repos": ["tools"],
+            },
+        },
+    }
+    result = _apply_products(config)
+    assert result["tools"]["paths"] == ["a@h1:dev/tools", "b@h2:dev/tools"]
+    assert "accounts" not in result
+
+
+def test_literal_account_list_still_works_alongside_named_table():
+    config = {
+        "accounts": {"default": ["a@h1"]},
+        "product": {
+            "github": {
+                "path": "{account}:dev/{repo}",
+                "accounts": ["b@h2"],
+                "repos": ["tools"],
+            },
+        },
+    }
+    result = _apply_products(config)
+    assert result["tools"]["paths"] == ["b@h2:dev/tools"]
+
+
+def test_unknown_named_accounts_raises_click_exception():
+    config = {
+        "accounts": {"default": ["a@h1"]},
+        "product": {
+            "github": {
+                "path": "{account}:dev/{repo}",
+                "accounts": "nonexistent",
+                "repos": ["tools"],
+            },
+        },
+    }
+    with pytest.raises(click.ClickException):
+        _apply_products(config)
+
+
 def test_other_literal_keys_carry_through():
     config = {
         "product": {

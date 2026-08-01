@@ -49,6 +49,21 @@ def _account_key(path):
     return path.split(":", 1)[0]
 
 
+def _resolve_accounts(accounts_field, accounts_table, pname):
+    """Return a list of account strings for a product's 'accounts' field.
+
+    A list is used as-is; a string names an entry in the top-level
+    '[accounts]' table."""
+    if isinstance(accounts_field, str):
+        try:
+            return accounts_table[accounts_field]
+        except KeyError:
+            raise click.ClickException(
+                f"product.{pname}: accounts '{accounts_field}' not found in [accounts]"
+            )
+    return accounts_field
+
+
 def _apply_products(config):
     """Expand '[product.NAME]' tables into repo stanzas and merge them with
     any literal stanza of the same name.
@@ -56,7 +71,9 @@ def _apply_products(config):
     Each product table (remote, path, accounts, repos) is expanded via an
     outer product of accounts x repos: 'remote' and 'path' are Python
     f-strings interpolated with {repo} (and {account} for 'path'). This
-    produces one generated stanza per repo, named after the repo.
+    produces one generated stanza per repo, named after the repo. 'accounts'
+    is either a literal list of '[user@]host' strings, or a string naming an
+    entry in the top-level '[accounts]' table.
 
     A literal stanza with the same name then overrides the generated one:
     its 'remote' (and any other non-'paths' key) wins outright; its 'paths'
@@ -65,14 +82,15 @@ def _apply_products(config):
     by zero or more product tables; later tables win conflicts.
     """
     products = config.get("product", {})
+    accounts_table = config.get("accounts", {})
     if not products:
-        return {k: v for k, v in config.items() if k != "product"}
+        return {k: v for k, v in config.items() if k not in ("product", "accounts")}
 
     generated = {}  # repo -> {"remote": str|None, "paths": {account: path}}
     for pname, pcfg in products.items():
         remote_tmpl = pcfg.get("remote")
         path_tmpl = pcfg.get("path")
-        accounts = pcfg.get("accounts", [])
+        accounts = _resolve_accounts(pcfg.get("accounts", []), accounts_table, pname)
         repos = pcfg.get("repos", [])
         for repo in repos:
             entry = generated.setdefault(repo, {"remote": None, "paths": {}})
@@ -97,7 +115,7 @@ def _apply_products(config):
         result[repo] = stanza
 
     for name, literal in config.items():
-        if name == "product":
+        if name in ("product", "accounts"):
             continue
         if name not in result:
             result[name] = literal

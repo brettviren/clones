@@ -1,13 +1,3 @@
-#!/usr/bin/env -S uv run --script
-# -*- python -*-
-#
-# /// script
-# requires-python = ">=3.12"
-# dependencies = [
-#     "click",
-# ]
-# ///
-
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Brett Viren <brett.viren@gmail.com>
 #
@@ -33,113 +23,25 @@ import subprocess
 import sys
 import threading
 import time
-import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 
 import click
+from teli import TeliError
 
-CONFIG_PATH = Path("~/.config/clones/config.toml").expanduser()
-
-
-def _account_key(path):
-    """Return the '[user@]host' part of a path string, or the whole string
-    for a plain local path (no ':')."""
-    return path.split(":", 1)[0]
-
-
-def _resolve_accounts(accounts_field, accounts_table, pname):
-    """Return a list of account strings for a product's 'accounts' field.
-
-    A list is used as-is; a string names an entry in the top-level
-    '[accounts]' table."""
-    if isinstance(accounts_field, str):
-        try:
-            return accounts_table[accounts_field]
-        except KeyError:
-            raise click.ClickException(
-                f"product.{pname}: accounts '{accounts_field}' not found in [accounts]"
-            )
-    return accounts_field
-
-
-def _apply_products(config):
-    """Expand '[product.NAME]' tables into repo stanzas and merge them with
-    any literal stanza of the same name.
-
-    Each product table (remote, path, accounts, repos) is expanded via an
-    outer product of accounts x repos: 'remote' and 'path' are Python
-    f-strings interpolated with {repo} (and {account} for 'path'). This
-    produces one generated stanza per repo, named after the repo. 'accounts'
-    is either a literal list of '[user@]host' strings, or a string naming an
-    entry in the top-level '[accounts]' table.
-
-    A literal stanza with the same name then overrides the generated one:
-    its 'remote' (and any other non-'paths' key) wins outright; its 'paths'
-    are merged with the generated paths, deduplicated by account, with the
-    literal entry winning for a given account. A repo may be contributed to
-    by zero or more product tables; later tables win conflicts.
-    """
-    products = config.get("product", {})
-    accounts_table = config.get("accounts", {})
-    if not products:
-        return {k: v for k, v in config.items() if k not in ("product", "accounts")}
-
-    generated = {}  # repo -> {"remote": str|None, "paths": {account: path}}
-    for pname, pcfg in products.items():
-        remote_tmpl = pcfg.get("remote")
-        path_tmpl = pcfg.get("path")
-        accounts = _resolve_accounts(pcfg.get("accounts", []), accounts_table, pname)
-        repos = pcfg.get("repos", [])
-        for repo in repos:
-            entry = generated.setdefault(repo, {"remote": None, "paths": {}})
-            try:
-                if remote_tmpl is not None:
-                    entry["remote"] = remote_tmpl.format(repo=repo)
-                if path_tmpl is not None:
-                    for account in accounts:
-                        path = path_tmpl.format(account=account, repo=repo)
-                        entry["paths"][_account_key(path)] = path
-            except (KeyError, IndexError) as exc:
-                raise click.ClickException(
-                    f"product.{pname}: template references unknown field {exc}"
-                )
-
-    result = {}
-    for repo, entry in generated.items():
-        stanza = {}
-        if entry["remote"] is not None:
-            stanza["remote"] = entry["remote"]
-        stanza["paths"] = list(entry["paths"].values())
-        result[repo] = stanza
-
-    for name, literal in config.items():
-        if name in ("product", "accounts"):
-            continue
-        if name not in result:
-            result[name] = literal
-            continue
-        merged = dict(result[name])
-        for key, value in literal.items():
-            if key != "paths":
-                merged[key] = value
-        if "paths" in literal:
-            paths = {_account_key(p): p for p in merged.get("paths", [])}
-            for p in literal["paths"]:
-                paths[_account_key(p)] = p
-            merged["paths"] = list(paths.values())
-        result[name] = merged
-
-    return result
+from clones.config import CONFIG_PATH, Clone, load
 
 
 def load_config():
-    if not CONFIG_PATH.exists():
-        return {}
-    with CONFIG_PATH.open("rb") as f:
-        raw = tomllib.load(f)
-    return _apply_products(raw)
+    """The clones by group; a mistake in the configuration ends the program."""
+    try:
+        config, warnings = load()
+    except TeliError as exc:
+        raise click.ClickException(str(exc)) from None
+    for warning in warnings:
+        click.echo(f"warning: {warning}", err=True)
+    return config
 
 
 def _infer_group(config):
@@ -152,19 +54,6 @@ def _infer_group(config):
         return None
     name = Path(result.stdout.strip()).name
     return name if name in config else None
-
-
-def parse_path(path):
-    """Return (user, host, path) from an SCP-style URI or plain path."""
-    if ":" in path:
-        hostpart, remotepath = path.split(":", 1)
-        if "@" in hostpart:
-            user, host = hostpart.split("@", 1)
-        else:
-            user = None
-            host = hostpart
-        return user, host, remotepath
-    return None, None, path
 
 
 _SSH_BASE = [
@@ -312,22 +201,6 @@ def preflight_one(group, label, user, host, path) -> RepoState:
     return state
 
 
-def preflight_groups(ctx) -> list[RepoState]:
-    config = ctx.obj["config"]
-    groups = ctx.obj["groups"]
-    states = []
-    for group in groups:
-        paths = config[group].get("paths", [])
-        if not paths:
-            click.echo(f"warning: no paths defined for group '{group}'", err=True)
-            continue
-        for path in paths:
-            user, host, remote_path = parse_path(path)
-            label = (f"{user}@{host}" if user else host) + f":{remote_path}" if host else remote_path
-            states.append(preflight_one(group, label, user, host, remote_path))
-    return states
-
-
 def _state_marker(state):
     if state.missing:     return "?"
     if state.error:       return "✗"
@@ -452,10 +325,12 @@ def _preflight_live(entries) -> list[RepoState]:
 def cli(ctx, repo, all_groups):
     """Manage git repository clones across local and remote hosts."""
     ctx.ensure_object(dict)
+    if ctx.invoked_subcommand == "edit":  # which must work to mend a broken one
+        return
     config = load_config()
     ctx.obj["config"] = config
 
-    if ctx.invoked_subcommand in ("edit", "list"):
+    if ctx.invoked_subcommand == "list":
         return
 
     if all_groups or repo == "all":
@@ -638,18 +513,12 @@ def _print_run_summary(printer, states):
 
 
 def _collect_entries(config, groups):
-    """Return a list of (group, label, user, host, path) for every repo path."""
-    entries = []
-    for group in groups:
-        paths = config[group].get("paths", [])
-        if not paths:
-            click.echo(f"warning: no paths defined for group '{group}'", err=True)
-            continue
-        for path in paths:
-            user, host, rpath = parse_path(path)
-            label = (f"{user}@{host}" if user else host) + f":{rpath}" if host else rpath
-            entries.append((group, label, user, host, rpath))
-    return entries
+    """Return a list of (group, label, user, host, path) for every clone in the groups."""
+    return [_entry(clone) for group in groups for clone in config[group]]
+
+
+def _entry(clone: Clone):
+    return clone.group, clone.label, clone.user, clone.host, clone.path
 
 
 def run_in_groups(ctx, cmd, parallel=False, jobs=None, group_mode=False):
@@ -664,20 +533,13 @@ def run_in_groups(ctx, cmd, parallel=False, jobs=None, group_mode=False):
             _print_run_summary(printer, states)
         return
 
-    for group in groups:
-        paths = config[group].get("paths", [])
-        if not paths:
-            click.echo(f"warning: no paths defined for group '{group}'", err=True)
-            continue
-        for path in paths:
-            user, host, remote_path = parse_path(path)
-            label = (f"{user}@{host}" if user else host) + f":{remote_path}" if host else remote_path
-            click.echo(f"==> [{group}] {label}")
-            result = run_in_repo(user, host, remote_path, shell_cmd)
-            if result.returncode != 0:
-                raise click.ClickException(
-                    f"[{group}] {label}: command exited with status {result.returncode}"
-                )
+    for group, label, user, host, path in _collect_entries(config, groups):
+        click.echo(f"==> [{group}] {label}")
+        result = run_in_repo(user, host, path, shell_cmd)
+        if result.returncode != 0:
+            raise click.ClickException(
+                f"[{group}] {label}: command exited with status {result.returncode}"
+            )
 
 
 @cli.command(name="run", context_settings={"ignore_unknown_options": True})
@@ -711,23 +573,7 @@ def git_cmd(ctx, args):
 @click.pass_context
 def status_cmd(ctx):
     """Show ahead/behind/diverged state for each repo (runs git fetch)."""
-    config = ctx.obj['config']
-    groups = ctx.obj['groups']
-
-    entries = []
-    for group in groups:
-        paths = config[group].get('paths', [])
-        if not paths:
-            click.echo(f"warning: no paths defined for group '{group}'", err=True)
-            continue
-        for path in paths:
-            user, host, rpath = parse_path(path)
-            label = (
-                (f'{user}@{host}' if user else host) + f':{rpath}'
-                if host else rpath
-            )
-            entries.append((group, label, user, host, rpath))
-
+    entries = _collect_entries(ctx.obj["config"], ctx.obj["groups"])
     if entries:
         _preflight_live(entries)
 
@@ -737,20 +583,13 @@ def _sync_one_group(config, group, emit, *, interactive=True):
     subprocess output (git, ssh) streams to stdout directly.
     interactive=True uses the live parallel display for preflight (single-group);
     interactive=False runs preflight in parallel but prints results via emit (multi-group)."""
-    if config[group].get("bare", False):
-        emit("skipping (bare=true — sync not supported).")
+    clones = [c for c in config[group] if not c.bare]
+    if skipped := len(config[group]) - len(clones):
+        emit(f"skipping {skipped} (bare=true — sync not supported).")
+    if not clones:
         return
-
-    paths = config[group].get("paths", [])
-    if not paths:
-        emit("warning: no paths defined.")
-        return
-
-    entries = []
-    for path in paths:
-        user, host, rpath = parse_path(path)
-        label = (f"{user}@{host}" if user else host) + f":{rpath}" if host else rpath
-        entries.append((group, label, user, host, rpath))
+    entries = [_entry(c) for c in clones]
+    remotes = {c.label: c.remote for c in clones}
 
     emit("Preflight...")
     if interactive:
@@ -783,7 +622,7 @@ def _sync_one_group(config, group, emit, *, interactive=True):
     if missing:
         emit("Cloning missing paths...")
         for state in missing:
-            remote = config[group].get("remote")
+            remote = remotes[state.label]
             if not remote:
                 emit(f"  warning: {state.label}: path missing and no 'remote' configured")
                 clone_failed.append(state)
@@ -920,12 +759,12 @@ def list_cmd(ctx):
     if not config:
         click.echo(f"No configuration found at {CONFIG_PATH}")
         return
-    for i, (group, data) in enumerate(config.items()):
+    for i, (group, clones) in enumerate(config.items()):
         if i:
             click.echo()
         click.secho(f"[{group}]", bold=True)
-        for path in data.get("paths", []):
-            click.echo(f"  {path}")
+        for clone in clones:
+            click.echo(f"  {clone.label}")
 
 
 if __name__ == "__main__":

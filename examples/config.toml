@@ -1,0 +1,45 @@
+# ~/.config/clones/config.toml: which clones of which repositories are where.
+#
+# Each product makes a clone of every `repo` on every `host`.  Hosts and their
+# tags are in ~/.config/hosts.toml, which other tools share.
+#
+#   host   "*" all, "gpu" a tag or a host, "a+b" both, "!a" not, "a, b" either
+#   path   {repo}, and {host.FIELD} from hosts.toml, where {host.destination}
+#          is what ssh takes: ACCOUNT@HOSTNAME
+
+[product.githubdev]
+host = "*"
+repo = ["tools", "clones", "org-roam-second-brain"]
+remote = "git@github.com:brettviren/{repo}.git"
+path = "{host.destination}:dev/{repo}"
+
+[product.giteahome]
+host = "*"
+repo = ["scripts"]
+remote = "git@git.example.org:bv/{repo}.git"
+path = "{host.destination}:{repo}"
+
+[product.dots]
+host = "*"
+repo = ["dots"]
+remote = "git@git.example.org:bv/{repo}.git"
+path = "{host.destination}:.config/vcsh/repo.d/{repo}.git"
+
+[product.giteadothome]
+host = "*"
+repo = ["password-store"]
+remote = "git@git.example.org:bv/{repo}.git"
+path = "{host.destination}:.{repo}"
+
+# To leave one out, or put one elsewhere:
+#
+# [[exclude]]
+# host = "gpu"
+# repo = "org-roam-second-brain"
+# product = ["githubdev"]
+#
+# [[override]]
+# host = "yobox"
+# repo = "tools"
+# product = ["githubdev"]
+# path = "{host.destination}:src/{repo}"

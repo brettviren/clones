@@ -29,110 +29,87 @@ uv tool install -e . --upgrade --force
 clones [...]
 #+end_example
 
+To try changes to teli along with this package, use a clone of it in place of
+the released one:
+#+begin_example
+uv run --with-editable ../teli pytest
+#+end_example
+
 * Configuration
 
-Groups are defined in =~/.config/clones/config.toml=:
+Two files, read as one by [[https://github.com/brettviren/teli][teli]]:
 
-#+begin_example
-[work]
-paths = [
-    "~/dev/work",
-    "alice@buildhost:/srv/work",
-]
-remote = "git@github.com:me/work.git"
+- =~/.config/hosts.toml=: accounts and their tags, shared with other tools
+  (or =$HOSTS_CONFIG=).
+- =~/.config/clones/config.toml=: which repositories go where
+  ([[file:examples/config.toml][example]]).  =clones edit= opens it in =$EDITOR=.
 
-[dotfiles]
-paths = [
-    "~/.dotfiles",
-    "bob@laptop:.dotfiles",
-]
-bare = true
-#+end_example
+#+begin_src toml
+# hosts.toml
+[defaults]
+account = "alice"
 
-- =paths=: local paths or =[user@]host:path= remotes, one per clone of the group.
-- =remote=: (optional) used by =clones sync= to clone a path that is missing.
-- =bare=: (optional) marks a vcsh/bare-worktree group; =clones sync= will skip
-  auto-commit for it (the worktree lives outside the git dir, so
-  =git add -A= would otherwise sweep the whole home directory).
+[hosts.buildhost]
+tags = ["work"]
 
-=clones edit= opens this file in =$EDITOR=.
+[hosts.laptop]
+tags = ["home"]
+account = "bob"
+#+end_src
 
-** Generating groups with =[product.NAME]=
-
-When many groups share the same set of accounts and a predictable
-=remote=/=path= pattern, a =[product.NAME]= table generates one group per
-repo via an outer product of =accounts= x =repos=:
-
-#+begin_example
+#+begin_src toml
+# clones/config.toml
 [product.github]
+host = "*"
+repo = ["tools", "clones"]
 remote = "git@github.com:me/{repo}.git"
-path = "{account}:dev/{repo}"
-accounts = ["alice@buildhost", "bob@laptop"]
-repos = ["tools", "clones"]
-#+end_example
+path = "{host.destination}:dev/{repo}"
+#+end_src
 
-This is equivalent to writing out =[tools]= and =[clones]= groups by hand,
-each with a =remote= built from =git@github.com:me/{repo}.git= and one
-=paths= entry per account, built from ={account}:dev/{repo}=. =remote= and
-=path= are plain Python f-strings; =remote= may reference =\{repo\}=, and
-=path= may reference =\{account\}= and =\{repo\}=.
+A product makes a clone of every =repo= on every =host=.  All clones of one repo
+are a *group*, named after it.  So here the group =tools= is
+=alice@buildhost:dev/tools= and =bob@laptop:dev/tools=.
 
-A literal =[NAME]= stanza matching a generated repo name overrides it rather
-than duplicating it: its =remote= (and any other key besides =paths=) wins
-outright, and its =paths= are merged into the generated =paths=, deduplicated
-by the =[user@]host= account part, with the literal entry winning for any
-account it repeats. The merge only overrides or adds accounts — it cannot
-*remove* one the product generated, so a repo needing fewer accounts than the
-rest (or a remote that doesn't fit the pattern at all) is simplest left out
-of =repos= and written as an ordinary, fully literal stanza:
+- =host=: a selector over the names and tags of hosts: ="*"= all, ="a+b"= both,
+  ="!a"= not, ="a, b"= either.
+- =repo=: the names of the groups.
+- =path=: =[user@]host:path=, or a path on this machine if there is no =host:=.
+  It may use ={repo}=, ={host}= (the entry's name) and fields of the host such as
+  ={host.destination}=, which is what ssh takes.
+- =remote=: (optional) where =clones sync= clones a missing path from.
+- =bare=: (optional) if true, =clones sync= leaves it alone.
 
-#+begin_example
-[product.gogs]
-remote = "gogs@git.example.com:bv/{repo}.git"
-path = "{account}:{repo}"
-accounts = ["alice@buildhost", "bob@laptop", "carol@desktop"]
-repos = ["dots"]
+** Exceptions
 
-# password-store lives on a different gogs host and skips carol@desktop
-# (kept fully literal rather than in `repos`, since the merge can't exclude
-# an account the product would otherwise generate)
-[pass]
-remote = "gogs@other.example.com:bv/password-store.git"
-paths = [
-    "alice@buildhost:.password-store",
-    "bob@laptop:.password-store",
-]
-#+end_example
+=[[exclude]]= leaves clones out, and =[[override]]= changes =path=, =remote= or
+=bare= for some.  Both select by =host=, =repo= or both:
 
-A repo may also be contributed to by more than one =[product.*]= table (e.g.
-to combine two disjoint account lists into one group); later tables win
-conflicts for =remote= and for any account both tables generate a path for.
+#+begin_src toml
+[[exclude]]
+host = "work"
+repo = "tools"
+product = ["github"]
 
-** Naming account lists with =[accounts]=
+[[override]]
+host = "laptop"
+repo = "clones"
+product = ["github"]
+path = "{host.destination}:src/{repo}"
+#+end_src
 
-When several =[product.*]= tables share the same account list, define it
-once in a top-level =[accounts]= table and reference it by name instead of
-repeating it:
+Several products may add to one group, say to use another =remote= at some hosts.
+It is an error if two of them, or two overrides, disagree about the same clone.
 
-#+begin_example
-[accounts]
-default = ["alice@buildhost", "bob@laptop", "carol@desktop"]
+** From the older format
 
-[product.github]
-remote = "git@github.com:me/{repo}.git"
-path = "{account}:dev/{repo}"
-accounts = "default"
-repos = ["tools", "clones"]
-
-[product.gogs]
-remote = "gogs@git.example.com:bv/{repo}.git"
-path = "{account}:{repo}"
-accounts = "default"
-repos = ["dots"]
-#+end_example
-
-A product's =accounts= is either a literal list of =[user@]host= strings (as
-before) or a string naming an entry in =[accounts]=.
+| before | now |
+|---+---|
+| =[accounts]= | =hosts.toml= |
+| =accounts = "default"= | =host = "*"=, or another selector |
+| =repos= | =repo= |
+| ={account}= in =path= | ={host.destination}= |
+| a literal =[NAME]= that changes a product | =[[override]]= |
+| any other =[NAME]= with =paths= | a product with =repo = ["NAME"]= |
 
 * Basic use
 

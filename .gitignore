@@ -9,3 +9,4 @@ wheels
 .venv
 *~
 uv.lock
+.python-version

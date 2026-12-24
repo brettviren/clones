@@ -147,6 +147,9 @@ prints the path.  For zsh and PowerShell use =-o/--output=; for zsh, put
 =fpath+=~/.zfunc= before =compinit= in =~/.zshrc=.  An existing file is only
 overwritten with =-f/--force=.
 
+=clones -r <TAB>= completes the repo groups in the config file.  They are read
+at each =TAB=, so there is no need to reinstall after editing the config.
+
 * Auto-reinstall hooks for this repo
 
 This repo ships git hooks under =.githooks/= (not present in a surface

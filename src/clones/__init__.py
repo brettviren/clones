@@ -45,6 +45,15 @@ def load_config():
     return config
 
 
+def complete_group(ctx, param, incomplete):
+    """The values of --repo that start with what is typed so far, for shell completion."""
+    try:
+        groups, _ = load()
+    except Exception:  # noqa: BLE001  a traceback would land in the user's prompt
+        return []
+    return [name for name in [*groups, "all"] if name.startswith(incomplete)]
+
+
 def _infer_group(config):
     """Return a group name inferred from the cwd's git worktree root, or None."""
     result = subprocess.run(
@@ -319,6 +328,7 @@ def _preflight_live(entries) -> list[RepoState]:
 
 @click.group()
 @click.option("-r", "--repo", envvar="CLONES_REPO", default=None,
+              shell_complete=complete_group,
               help="Repo group name (or set CLONES_REPO).")
 @click.option("-a", "--all", "all_groups", is_flag=True, default=False,
               help="Operate on all repo groups.")

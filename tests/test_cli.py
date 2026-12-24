@@ -125,3 +125,15 @@ def test_completions_command(area, tmp_path, monkeypatch):
 
     res = run("completions", "-s", "bash", "-i")
     assert res.output.strip() == str(tmp_path / "data" / "bash-completion" / "completions" / "clones")
+
+
+def test_repo_completes_from_the_config(area):
+    def complete(incomplete):
+        env = {"_CLONES_COMPLETE": "bash_complete", "COMP_WORDS": f"clones -r {incomplete}", "COMP_CWORD": "2"}
+        return CliRunner().invoke(clones.cli, prog_name="clones", env=env).output.split()
+
+    assert complete("") == ["plain,up", "plain,all"]
+    assert complete("u") == ["plain,up"]
+    assert complete("x") == []
+    (area / "config.toml").write_text("not [valid toml")
+    assert complete("") == []

@@ -48,7 +48,7 @@ def _infer_group(config):
     """Return a group name inferred from the cwd's git worktree root, or None."""
     result = subprocess.run(
         ["git", "rev-parse", "--show-toplevel"],
-        capture_output=True, text=True, check=True
+        capture_output=True, text=True, check=False
     )
     if result.returncode != 0:
         return None

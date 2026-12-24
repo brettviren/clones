@@ -86,3 +86,15 @@ def test_warnings_of_the_shared_file(area):
         f.write('color = "red"\n')
     r = run("list")
     assert r.exit_code == 0 and "warning:" in r.output and "color" in r.output
+
+
+def test_the_group_is_that_of_the_current_repository(area, monkeypatch):
+    run("-r", "up", "sync")
+    git("init", "-q", "up", cwd=area)
+    monkeypatch.chdir(area / "up")
+    r = run("run", "true")
+    assert r.exit_code == 0 and r.output.startswith("==> [up]"), r.output
+    for place in (area / "seed", area):  # a repository that is no group, and no repository
+        monkeypatch.chdir(place)
+        r = run("status")
+        assert r.exit_code == 1 and "specify a repo group" in r.output

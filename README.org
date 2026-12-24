@@ -131,6 +131,22 @@ diverged or unreachable clones, then: phase 1 commits and pushes local
 changes in each reachable clone, phase 2 pulls everywhere. Multiple groups
 (=-a=/=--repo all=) sync concurrently.
 
+* Shell completion
+
+#+begin_src sh
+clones completions                  # print code for the current shell
+clones completions -s fish          # ... for a given shell (bash, zsh, fish, powershell)
+clones completions -i               # install it where the shell finds it
+clones completions -s zsh -o ~/.zfunc/_clones
+#+end_src
+
+=-i/--install= writes
+=~/.local/share/bash-completion/completions/clones= (bash, needs the
+bash-completion package) or =~/.config/fish/completions/clones.fish= (fish) and
+prints the path.  For zsh and PowerShell use =-o/--output=; for zsh, put
+=fpath+=~/.zfunc= before =compinit= in =~/.zshrc=.  An existing file is only
+overwritten with =-f/--force=.
+
 * Auto-reinstall hooks for this repo
 
 This repo ships git hooks under =.githooks/= (not present in a surface

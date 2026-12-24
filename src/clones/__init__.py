@@ -30,6 +30,7 @@ from pathlib import Path
 import click
 from teli import TeliError
 
+from clones.completions import add_completions
 from clones.config import CONFIG_PATH, Clone, load
 
 
@@ -325,7 +326,7 @@ def _preflight_live(entries) -> list[RepoState]:
 def cli(ctx, repo, all_groups):
     """Manage git repository clones across local and remote hosts."""
     ctx.ensure_object(dict)
-    if ctx.invoked_subcommand == "edit":  # which must work to mend a broken one
+    if ctx.invoked_subcommand in ("edit", "completions"):  # which must work with a broken one
         return
     config = load_config()
     ctx.obj["config"] = config
@@ -765,6 +766,9 @@ def list_cmd(ctx):
         click.secho(f"[{group}]", bold=True)
         for clone in clones:
             click.echo(f"  {clone.label}")
+
+
+add_completions(cli, "clones")
 
 
 if __name__ == "__main__":
